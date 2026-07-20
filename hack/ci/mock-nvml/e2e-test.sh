@@ -202,6 +202,12 @@ if [ "${K8S_MINOR}" -ge 35 ]; then
   FEATURE_GATES="DRAExtendedResource=true,DRAPartitionableDevices=true"
   echo "K8s >= 1.35 (${RESOLVED_K8S_VERSION}): enabling DRAExtendedResource,DRAPartitionableDevices"
 fi
+TEST_DRA_LIST_TYPE_ATTRIBUTES=false
+if [ "${K8S_MINOR}" -ge 37 ]; then
+  TEST_DRA_LIST_TYPE_ATTRIBUTES=true
+  echo "K8s >= 1.37 (${RESOLVED_K8S_VERSION}): enabling DRAListTypeAttributes"
+fi
+export TEST_DRA_LIST_TYPE_ATTRIBUTES
 
 # --- Step 4: Create Kind cluster ---
 echo ""
@@ -224,6 +230,11 @@ KINDEOF
   DRAPartitionableDevices: true
 KINDEOF
   fi
+  if [ "${TEST_DRA_LIST_TYPE_ATTRIBUTES}" = "true" ]; then
+    cat << 'KINDEOF'
+  DRAListTypeAttributes: true
+KINDEOF
+  fi
   cat << 'KINDEOF'
 nodes:
   - role: control-plane
@@ -242,7 +253,6 @@ containerdConfigPatches:
       enable_cdi = true
 KINDEOF
 } > "${KIND_CONFIG}"
-
 # Select Kind node image if k8s version specified
 KIND_IMAGE_ARG=""
 if [ -n "${K8S_VERSION}" ]; then
