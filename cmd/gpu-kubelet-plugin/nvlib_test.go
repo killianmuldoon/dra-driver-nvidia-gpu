@@ -17,6 +17,8 @@ limitations under the License.
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/NVIDIA/go-nvlib/pkg/nvpci"
@@ -49,6 +51,35 @@ func TestDiscoverNumaNodeOmitsUnknownPCINumaNode(t *testing.T) {
 	lib := deviceLib{nvpci: pci}
 
 	numaNode, err := lib.discoverNumaNode("0000:9f:00.0")
+
+	require.NoError(t, err)
+	require.Nil(t, numaNode)
+}
+
+func TestDiscoverNumaNodeUsesAlternateSysfsRoot(t *testing.T) {
+	sysfsRoot := t.TempDir()
+	pciBusID := "0000:9f:00.0"
+	devicePath := filepath.Join(sysfsRoot, "bus", "pci", "devices", pciBusID)
+	require.NoError(t, os.MkdirAll(devicePath, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(devicePath, "numa_node"), []byte("3\n"), 0o644))
+
+	lib := deviceLib{sysfsRoot: sysfsRoot}
+	numaNode, err := lib.discoverNumaNode(pciBusID)
+
+	require.NoError(t, err)
+	require.NotNil(t, numaNode)
+	require.Equal(t, 3, *numaNode)
+}
+
+func TestDiscoverNumaNodeOmitsInvalidAlternateSysfsValue(t *testing.T) {
+	sysfsRoot := t.TempDir()
+	pciBusID := "0000:9f:00.0"
+	devicePath := filepath.Join(sysfsRoot, "bus", "pci", "devices", pciBusID)
+	require.NoError(t, os.MkdirAll(devicePath, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(devicePath, "numa_node"), []byte("invalid\n"), 0o644))
+
+	lib := deviceLib{sysfsRoot: sysfsRoot}
+	numaNode, err := lib.discoverNumaNode(pciBusID)
 
 	require.NoError(t, err)
 	require.Nil(t, numaNode)

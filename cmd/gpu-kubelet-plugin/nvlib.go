@@ -22,6 +22,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -48,6 +49,7 @@ type deviceLib struct {
 	driverLibraryPath string
 	devRoot           string
 	hostRoot          string
+	sysfsRoot         string
 	nvidiaSMIPath     string
 	gpuInfosByUUID    map[string]*GpuInfo
 	gpuUUIDbyPCIBusID map[PCIBusID]string
@@ -70,6 +72,10 @@ func newDeviceLib(driverRoot root, hostRoot root) (*deviceLib, error) {
 	nvmllib := nvml.New(
 		nvml.WithLibraryPath(driverLibraryPath),
 	)
+	sysfsRoot := strings.TrimSpace(os.Getenv("NVIDIA_DRA_SYSFS_ROOT"))
+	if sysfsRoot != "" {
+		klog.Infof("Using alternate sysfs root: %s", sysfsRoot)
+	}
 	nvpci := nvpci.New()
 	nvpassthrough := nvpassthrough.New(
 		nvpassthrough.WithNvpciLib(nvpci),
@@ -82,6 +88,7 @@ func newDeviceLib(driverRoot root, hostRoot root) (*deviceLib, error) {
 		driverLibraryPath: driverLibraryPath,
 		devRoot:           driverRoot.getDevRoot(),
 		hostRoot:          string(hostRoot),
+		sysfsRoot:         sysfsRoot,
 		nvidiaSMIPath:     nvidiaSMIPath,
 		nvpci:             nvpci,
 		nvpasst:           nvpassthrough,
@@ -551,7 +558,11 @@ func (l deviceLib) getGpuInfo(index int, device nvdev.Device) (*GpuInfo, error) 
 	pciBusIDAttr = &attr
 
 	var pcieRootAttr *deviceattribute.DeviceAttribute
-	if attr, err := deviceattribute.GetPCIeRootAttributeByPCIBusID(pciBusID); err == nil {
+	var machineModifiers []deviceattribute.MachineModifier
+	if l.sysfsRoot != "" {
+		machineModifiers = append(machineModifiers, deviceattribute.WithFSFromRoot(l.sysfsRoot))
+	}
+	if attr, err := deviceattribute.GetPCIeRootAttributeByPCIBusID(pciBusID, machineModifiers...); err == nil {
 		pcieRootAttr = &attr
 	} else {
 		klog.Warningf("error getting PCIe root for device %d, continuing without attribute: %v", index, err)
@@ -642,6 +653,24 @@ func (l deviceLib) getGpuInfo(index int, device nvdev.Device) (*GpuInfo, error) 
 }
 
 func (l deviceLib) discoverNumaNode(pciBusID string) (*int, error) {
+	if l.sysfsRoot != "" {
+		numaNodePath := filepath.Join(l.sysfsRoot, "bus", "pci", "devices", pciBusID, "numa_node")
+		rawNumaNode, err := os.ReadFile(numaNodePath)
+		if err != nil {
+			klog.Warningf("error reading NUMA node for PCI bus ID %s from alternate sysfs, continuing without NUMA node attribute: %v", pciBusID, err)
+			return nil, nil
+		}
+		numaNode, err := strconv.Atoi(strings.TrimSpace(string(rawNumaNode)))
+		if err != nil {
+			klog.Warningf("error parsing NUMA node for PCI bus ID %s from alternate sysfs, continuing without NUMA node attribute: %v", pciBusID, err)
+			return nil, nil
+		}
+		if numaNode < 0 {
+			return nil, nil
+		}
+		return &numaNode, nil
+	}
+
 	if l.nvpci == nil {
 		return nil, nil
 	}
